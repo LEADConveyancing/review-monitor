@@ -1,0 +1,57 @@
+name: Review monitor
+
+on:
+  schedule:
+    - cron: "0 * * * *" # hourly (UTC)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/**", "requirements.txt", ".github/workflows/monitor.yml"]
+
+concurrency:
+  group: review-monitor
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - run: pytest -q
+        env:
+          PYTHONPATH: src
+
+  monitor:
+    needs: test
+    # Only sync on schedule / manual runs, not on every push.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: src
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+      SHEET_ID: ${{ secrets.SHEET_ID }}
+    steps:
+      - name: Skip until secrets are configured
+        if: env.GOOGLE_REFRESH_TOKEN == '' || env.SHEET_ID == ''
+        run: echo "::notice::Secrets not configured yet - skipping sync."
+      - uses: actions/checkout@v4
+        if: env.GOOGLE_REFRESH_TOKEN != '' && env.SHEET_ID != ''
+      - uses: actions/setup-python@v5
+        if: env.GOOGLE_REFRESH_TOKEN != '' && env.SHEET_ID != ''
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+        if: env.GOOGLE_REFRESH_TOKEN != '' && env.SHEET_ID != ''
+      - run: python -m review_monitor.main
+        if: env.GOOGLE_REFRESH_TOKEN != '' && env.SHEET_ID != ''
